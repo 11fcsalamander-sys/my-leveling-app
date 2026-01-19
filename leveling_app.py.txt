@@ -1,0 +1,195 @@
+import streamlit as st
+import pandas as pd
+
+# ページ設定：モバイルでの操作性を最優先
+st.set_page_config(
+    page_title="水準測量プロ",
+    page_icon="🎚️",
+    layout="centered",
+    initial_sidebar_state="collapsed"
+)
+
+# カスタムCSS：現場での「押しやすさ」と「見やすさ」を追求
+st.markdown("""
+    <style>
+    /* 全体フォントサイズ調整 */
+    html, body, [class*="ViewContainer"] {
+        font-size: 18px;
+    }
+    /* ボタンを巨大化・丸角・色付け */
+    .stButton > button {
+        width: 100%;
+        height: 70px;
+        font-size: 22px !important;
+        font-weight: 800;
+        background-color: #007BFF;
+        color: white;
+        border-radius: 12px;
+        border: none;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        transition: all 0.2s;
+    }
+    .stButton > button:active {
+        transform: translateY(2px);
+        box-shadow: none;
+    }
+    /* 入力欄の強調 */
+    .stNumberInput input, .stTextInput input {
+        height: 60px !important;
+        font-size: 20px !important;
+        border: 2px solid #ddd !important;
+    }
+    /* 記事/備考入力欄 */
+    .stTextArea textarea {
+        font-size: 18px !important;
+    }
+    /* タブの見た目 */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 10px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        height: 50px;
+        background-color: #f0f2f6;
+        border-radius: 8px 8px 0 0;
+        padding: 0 20px;
+    }
+    /* 表のスタイル */
+    .stTable {
+        border: 1px solid #eee;
+        border-radius: 10px;
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+# --- セッション状態の管理 ---
+if 'outward_rows' not in st.session_state:
+    st.session_state.outward_rows = []
+if 'homeward_rows' not in st.session_state:
+    st.session_state.homeward_rows = []
+
+# --- 計算補助関数 ---
+def add_entry(rows, pt, bs, fs, is_bm, initial_gh=None):
+    if is_bm:
+        gh = initial_gh
+        ih = gh + bs
+        rows.append({
+            "測点": pt or "BM", 
+            "後視 BS (m)": bs, 
+            "器械高 IH (m)": ih, 
+            "前視 FS (m)": None, 
+            "地盤高 GH (m)": gh
+        })
+    else:
+        # 直前のIHを取得
+        last_ih = rows[-1]["器械高 IH (m)"]
+        gh = last_ih - fs
+        # BSがある場合は器械を据え直したとみなしIHを更新、なければそのまま
+        ih = gh + bs if bs > 0 else last_ih
+        rows.append({
+            "測点": pt or f"No.{len(rows)}", 
+            "後視 BS (m)": bs if bs > 0 else None, 
+            "器械高 IH (m)": ih, 
+            "前視 FS (m)": fs, 
+            "地盤高 GH (m)": gh
+        })
+
+# --- メインレイアウト ---
+st.title("🎚️ 往復測量 デジタル野帳")
+st.write("現場での計算ミスをゼロにする、器械高式計算ツール。")
+
+tab1, tab2, tab3 = st.tabs(["🚶 往路 (行き)", "🔙 復路 (帰り)", "📊 誤差・判定"])
+
+# --- 往路入力 ---
+with tab1:
+    st.subheader("往路データ入力")
+    with st.container():
+        # 初回はBMの設定が必要
+        is_first_out = len(st.session_state.outward_rows) == 0
+        
+        with st.form("out_form", clear_on_submit=True):
+            col1, col2 = st.columns(2)
+            with col1:
+                pt_out = st.text_input("測点名", placeholder="例: BM, No.1", key="in_pt_out")
+                bs_out = st.number_input("後視 BS (m)", format="%.3f", step=0.001, key="in_bs_out")
+            with col2:
+                fs_out = st.number_input("前視 FS (m)", format="%.3f", step=0.001, key="in_fs_out", disabled=is_first_out)
+                if is_first_out:
+                    bm_gh = st.number_input("基準点標高 (m)", value=10.000, format="%.3f", step=0.001)
+            
+            submit_out = st.form_submit_button("記録を追加 ➕")
+            if submit_out:
+                add_entry(st.session_state.outward_rows, pt_out, bs_out, fs_out, is_first_out, bm_gh if is_first_out else None)
+                st.rerun()
+
+    if st.session_state.outward_rows:
+        st.write("### 往路 野帳プレビュー")
+        df_out = pd.DataFrame(st.session_state.outward_rows).fillna("-")
+        st.table(df_out)
+
+# --- 復路入力 ---
+with tab2:
+    st.subheader("復路データ入力")
+    if not st.session_state.outward_rows:
+        st.warning("⚠️ まずは往路を完了させてください。")
+    else:
+        is_first_home = len(st.session_state.homeward_rows) == 0
+        with st.form("home_form", clear_on_submit=True):
+            col1, col2 = st.columns(2)
+            with col1:
+                pt_home = st.text_input("測点名", placeholder="例: No.3, BM", key="in_pt_home")
+                bs_home = st.number_input("後視 BS (m)", format="%.3f", step=0.001, key="in_bs_home")
+            with col2:
+                fs_home = st.number_input("前視 FS (m)", format="%.3f", step=0.001, key="in_fs_home")
+            
+            submit_home = st.form_submit_button("復路を記録 ➕")
+            if submit_home:
+                # 復路の開始GHは往路の最終GH
+                start_gh = st.session_state.outward_rows[-1]["地盤高 GH (m)"] if is_first_home else None
+                add_entry(st.session_state.homeward_rows, pt_home, bs_home, fs_home, is_first_home, start_gh)
+                st.rerun()
+        
+        if st.session_state.homeward_rows:
+            st.write("### 復路 野帳プレビュー")
+            df_home = pd.DataFrame(st.session_state.homeward_rows).fillna("-")
+            st.table(df_home)
+
+# --- 誤差・判定 ---
+with tab3:
+    st.subheader("精度確認")
+    if st.session_state.outward_rows and st.session_state.homeward_rows:
+        # 計算
+        start_val = st.session_state.outward_rows[0]["地盤高 GH (m)"]
+        end_val = st.session_state.homeward_rows[-1]["地盤高 GH (m)"]
+        diff = (end_val - start_val) * 1000 # mm
+        
+        c1, c2 = st.columns(2)
+        c1.metric("出発点 (BM)", f"{start_val:.3f} m")
+        c2.metric("戻り点 (BM')", f"{end_val:.3f} m")
+        
+        st.divider()
+        st.write(f"### 閉合誤差: **{diff:+.1f} mm**")
+        
+        # 簡易的な判定
+        if abs(diff) <= 5:
+            st.success("✅ 非常に高精度です。")
+        elif abs(diff) <= 20:
+            st.info("ℹ️ 許容範囲内（公共測量3級程度）です。")
+        else:
+            st.error("❌ 誤差が大きすぎます。再測を推奨します。")
+            
+        # ダウンロード機能
+        all_data = {
+            "往路": pd.DataFrame(st.session_state.outward_rows),
+            "復路": pd.DataFrame(st.session_state.homeward_rows)
+        }
+        csv_out = all_data["往路"].to_csv(index=False).encode('utf_8_sig')
+        st.download_button("往路データをCSV保存", csv_out, "outward.csv", "text/csv")
+        
+    else:
+        st.info("往路と復路の両方を完了させると、ここに誤差判定が表示されます。")
+
+    st.write("---")
+    if st.button("全データをリセット 🗑️"):
+        st.session_state.outward_rows = []
+        st.session_state.homeward_rows = []
+        st.rerun()
