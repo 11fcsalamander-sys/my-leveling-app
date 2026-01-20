@@ -1,3 +1,2 @@
-streamlit
-pandas
-4.  **[Commit changes]** ボタンで保存します。
+streamlit==1.31.1
+pandas==2.2.0
